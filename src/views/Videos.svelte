@@ -53,6 +53,23 @@
     load();
   });
 
+  // 电影联网匹配到（或取消）片名后，重新读一次列表换上片名；后台补全时会连续来很多条，合并成一次
+  const artSig = $derived(movies ? Object.values(art.video).map(a => `${a.id}:${a.state}`).join() : '');
+  let lastSig: string | null = null;
+  $effect(() => {
+    const sig = artSig;
+    if (!loaded || !inTauri) return;
+    if (lastSig == null) return void (lastSig = sig);
+    if (sig === lastSig) return;
+    const t = setTimeout(async () => {
+      lastSig = sig;
+      const v = await invoke<Video[]>('list_videos').catch(() => null);
+      if (v) videos = v.filter(x => !!x.movie === movies);
+    }, 800);
+    return () => clearTimeout(t);
+  });
+  const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
+
   // 搜索结果跳过来时直接打开那部电视剧
   $effect(() => {
     const sid = ui.seriesId;
@@ -210,7 +227,7 @@
                 <i class="mp-bar" style:width="{vPct(v)}%"></i>
                 <MoreButton onopen={e => videoMenu(e, v)} />
               </Poster>
-              <div class="mp-card-t">{v.title}</div>
+              <div class="mp-card-t" title={fileName(v.path)}>{v.title}</div>
               <div class="mp-card-s">{fmtT(v.duration)}{v.resolution ? ` · ${v.resolution}` : ''}</div>
             </div>
           {/each}

@@ -75,7 +75,7 @@ button{font:inherit;color:inherit;cursor:pointer}
 .mp-modal.open .mp-sheet{transform:none}
 .mp-sheet h3{margin:0 0 4px;font-size:19px;display:flex;align-items:center;gap:10px}
 .mp-sheet h3 .mp-x{margin-left:auto;background:none;border:0;opacity:.6;font-size:20px}
-.mp-sheet .mp-desc{color:var(--mp-sub);font-size:13px;margin:0 0 14px;line-height:1.6}
+.mp-sheet .mp-desc{color:var(--mp-sub);font-size:13px;margin:0 0 14px;line-height:1.6;overflow-wrap:anywhere}
 .mp-opt{display:flex;align-items:center;gap:14px;padding:11px 0;border-top:1px solid var(--mp-line);font-size:14px}
 .mp-opt>div{flex:1;min-width:0}.mp-opt small{display:block;color:var(--mp-sub);font-size:12px;margin-top:2px;line-height:1.5;overflow-wrap:anywhere}
 /* 右边的按钮、下拉框不被长文字挤成一字一行 */

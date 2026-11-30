@@ -103,7 +103,8 @@ pub struct Video {
     pub movie: bool,
 }
 
-const VIDEO_COLS: &str = "f.id,f.path,coalesce(f.custom_title,v.title),v.series_id,v.season,v.episode,v.release_group,v.resolution,v.duration,v.position,v.watched,v.last_played,v.subs,coalesce(f.custom_cover,v.thumb),f.size,f.added_at,v.movie";
+/// 标题：用户改过的名字 > 联网匹配到的片名（TMDB 中文名优先，只用自动匹配或手动选定的） > 文件名解析出的名字
+const VIDEO_COLS: &str = "f.id,f.path,coalesce(f.custom_title,(SELECT nullif(trim(a.title),'') FROM art_match a WHERE a.kind='video' AND a.id=f.id AND a.state IN ('auto','locked')),v.title),v.series_id,v.season,v.episode,v.release_group,v.resolution,v.duration,v.position,v.watched,v.last_played,v.subs,coalesce(f.custom_cover,v.thumb),f.size,f.added_at,v.movie";
 
 fn video_row(r: &Row) -> rusqlite::Result<Video> {
     Ok(Video {
@@ -686,6 +687,33 @@ mod tests {
         )
         .unwrap();
         id
+    }
+
+    #[test]
+    fn movie_title_from_art() {
+        let c = db::open_memory().unwrap();
+        crate::artmeta::init(&c).unwrap();
+        c.execute("INSERT INTO files(path,kind,size,mtime,added_at) VALUES('C:\\m\\k.mkv','video',1,1,1)", [])
+            .unwrap();
+        let id = c.last_insert_rowid();
+        c.execute("INSERT INTO videos(file_id,title,movie) VALUES(?1,'Kingsman.The.Golden.Circle',1)", [id])
+            .unwrap();
+        let title = |c: &Connection| video(c, id).unwrap().unwrap().title;
+        // 没匹配 / 待确认：还是文件名
+        assert_eq!(title(&c), "Kingsman.The.Golden.Circle");
+        c.execute(
+            "INSERT INTO art_match(kind,id,title,state,checked_at) VALUES('video',?1,'王牌特工2：黄金圈','pending',1)",
+            [id],
+        )
+        .unwrap();
+        assert_eq!(title(&c), "Kingsman.The.Golden.Circle");
+        // 自动匹配上：用片名
+        c.execute("UPDATE art_match SET state='auto' WHERE id=?1", [id]).unwrap();
+        assert_eq!(title(&c), "王牌特工2：黄金圈");
+        assert_eq!(videos(&c).unwrap()[0].title, "王牌特工2：黄金圈");
+        // 用户自己改过名字：以用户的为准
+        c.execute("UPDATE files SET custom_title='金士曼' WHERE id=?1", [id]).unwrap();
+        assert_eq!(title(&c), "金士曼");
     }
 
     #[test]

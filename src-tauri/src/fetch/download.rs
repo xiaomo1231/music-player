@@ -406,12 +406,76 @@ async fn local_copy(app: &AppHandle, task: &TaskView, dl_dir: &Path) -> Result<O
     Ok(Some(dst))
 }
 
+/// 依次尝试的 DHT 设置：默认（记住上次的端口和路由表）→ 换随机端口（仍然记住，下次用新端口）
+/// → 随机端口不记住 → 只用 IPv4 → 不开 DHT（只靠 tracker，.torrent 照样能读，磁力靠种子里带的 tracker）。
+/// Windows 上上次用的 UDP 端口可能被系统保留（Hyper-V / WSL 重启后会划走一段端口）或被比特彗星等程序占着，
+/// 绑定时报 os error 10013，librqbit 默认配置就整个会话起不来，所以要逐级退。
+fn session_attempts() -> Vec<(&'static str, SessionOptions)> {
+    use librqbit::dht::DhtPersistenceConfig;
+    use librqbit::DhtSessionConfig;
+    let dht = |port: Option<u16>, persist: bool| DhtSessionConfig {
+        bootstrap_addrs: None,
+        port,
+        persistence: persist.then(DhtPersistenceConfig::default),
+    };
+    vec![
+        ("默认", SessionOptions::default()),
+        (
+            "DHT 换随机端口",
+            SessionOptions {
+                dht: Some(dht(Some(0), true)),
+                ..Default::default()
+            },
+        ),
+        (
+            "DHT 不保存状态",
+            SessionOptions {
+                dht: Some(dht(Some(0), false)),
+                ..Default::default()
+            },
+        ),
+        (
+            "DHT 只用 IPv4",
+            SessionOptions {
+                dht: Some(dht(Some(0), false)),
+                ipv4_only: true,
+                ..Default::default()
+            },
+        ),
+        (
+            "不开 DHT",
+            SessionOptions {
+                dht: None,
+                ..Default::default()
+            },
+        ),
+    ]
+}
+
+/// 按顺序试每一种设置，第一个能启动的就用它
+async fn start_session(dir: PathBuf, attempts: Vec<(&'static str, SessionOptions)>) -> Result<Arc<Session>> {
+    let mut first_err = None;
+    for (label, opts) in attempts {
+        match Session::new_with_opts(dir.clone(), opts).await {
+            Ok(s) => {
+                if first_err.is_some() {
+                    eprintln!("BT 会话改用「{label}」启动");
+                }
+                return Ok(s);
+            }
+            Err(e) => {
+                eprintln!("BT 会话「{label}」启动失败：{e:#}");
+                first_err.get_or_insert(e);
+            }
+        }
+    }
+    Err(first_err.unwrap_or_else(|| anyhow!("BT 会话启动失败")))
+}
+
 /// 初始化 librqbit 会话（整个程序只一个）
 pub(crate) async fn session(dl_dir: &Path) -> Result<Arc<Session>> {
     let dir = dl_dir.to_path_buf();
-    let s = BT
-        .get_or_try_init(|| async move { Session::new_with_opts(dir, SessionOptions::default()).await })
-        .await?;
+    let s = BT.get_or_try_init(|| start_session(dir, session_attempts())).await?;
     Ok(s.clone())
 }
 
@@ -917,5 +981,41 @@ mod tests {
         c.flag.store(PAUSE, Ordering::SeqCst);
         assert_eq!(c.flag(), PAUSE);
         assert_ne!(PAUSE, CANCEL);
+    }
+}
+
+#[cfg(test)]
+mod bt_session_tests {
+    use super::*;
+
+    /// DHT 端口被别的程序占着（例如比特彗星独占绑定）时，要退到随机端口继续启动，而不是整个会话失败
+    #[tokio::test(flavor = "multi_thread")]
+    async fn falls_back_when_dht_port_taken() {
+        // 没有 IPv6 的环境里 librqbit 的 UDP tracker 客户端起不来，跳过
+        let Ok(sock) = std::net::UdpSocket::bind("[::]:0") else {
+            return;
+        };
+        let port = sock.local_addr().unwrap().port();
+        // Windows 上 [::] 默认只管 IPv6，同一端口的 IPv4 也占上，librqbit 的双栈绑定才会冲突（Linux 上这一步会失败，无所谓）
+        let _v4 = std::net::UdpSocket::bind(("0.0.0.0", port));
+        let dht = |port| librqbit::DhtSessionConfig {
+            bootstrap_addrs: Some(vec![]),
+            port: Some(port),
+            persistence: None,
+        };
+        let quiet = |port| SessionOptions {
+            dht: Some(dht(port)),
+            disable_local_service_discovery: true,
+            ..Default::default()
+        };
+        let dir = std::env::temp_dir().join("mp-bt-session-test");
+        // 这个系统上占不住端口（模拟不出绑定失败）就没法测，跳过
+        if Session::new_with_opts(dir.clone(), quiet(port)).await.is_ok() {
+            eprintln!("占用端口没让 librqbit 绑定失败，跳过");
+            return;
+        }
+        let s = start_session(dir, vec![("占用的端口", quiet(port)), ("随机端口", quiet(0))]).await;
+        assert!(s.is_ok(), "{:?}", s.err());
+        drop(sock);
     }
 }

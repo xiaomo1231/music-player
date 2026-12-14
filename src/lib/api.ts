@@ -94,4 +94,4 @@ export interface ScanProgress {
   missing: number; recent: [string, string][];
 }
 export interface AppInfo { version: string; engine: 'web' | 'mpv'; data_dir: string; cover_dir: string }
-export interface Stats { music: number; video: number; anime: number; manga: number; novel: number }
+export interface Stats { music: number; video: number; anime: number; manga: number; novel: number; score: number }

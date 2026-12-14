@@ -33,6 +33,7 @@ pub mod player;
 pub mod plugin;
 pub mod reader;
 pub mod scanner;
+pub mod score;
 pub mod shell;
 pub mod subtitle;
 pub mod textdet;
@@ -55,6 +56,7 @@ fn init_modules(conn: &rusqlite::Connection) -> anyhow::Result<()> {
     media::init(conn)?;
     musicart::init(conn)?;
     organize::init(conn)?;
+    score::init(conn)?;
     shell::init(conn)?;
     subtitle::init(conn)?;
     Ok(())
@@ -194,6 +196,9 @@ pub fn run() {
             commands::save_video_progress,
             commands::set_watched,
             commands::list_books,
+            score::score_list,
+            score::score_save_meta,
+            score::score_opened,
             commands::open_book,
             commands::save_book_progress,
             commands::list_comics,

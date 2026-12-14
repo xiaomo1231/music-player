@@ -13,6 +13,8 @@ pub const VIDEO: &[&str] = &[
 pub const NOVEL: &[&str] = &["txt", "epub"];
 pub const COMIC: &[&str] = &["cbz", "zip", "pdf"];
 pub const IMAGE: &[&str] = &["jpg", "jpeg", "png", "webp", "gif", "bmp", "avif"];
+/// 乐谱：Guitar Pro 3–8、MusicXML（含压缩的 .mxl）、Capella；.xml 要看内容是不是 MusicXML
+pub const SCORE: &[&str] = &["gp3", "gp4", "gp5", "gpx", "gp", "musicxml", "mxl", "capx"];
 pub const SUBS: &[&str] = &["srt", "ass", "ssa", "vtt", "sup", "idx", "sub"];
 
 pub fn ext(p: &Path) -> String {
@@ -40,6 +42,9 @@ pub fn classify(p: &Path) -> Option<&'static str> {
         }
         return Some("novel");
     }
+    if SCORE.contains(&e) || e == "xml" && is_music_xml(p) {
+        return Some("score");
+    }
     if COMIC.contains(&e) {
         if e == "zip" || e == "pdf" {
             // zip / pdf 只有在“漫画”类路径下、或文件名像漫画章节 / 卷时才算漫画，避免把普通压缩包和文档拉进来
@@ -55,6 +60,15 @@ pub fn classify(p: &Path) -> Option<&'static str> {
         return Some("manga");
     }
     None
+}
+
+/// .xml 只有根节点是 score-partwise / score-timewise 时才算 MusicXML（只读文件开头）
+pub fn is_music_xml(p: &Path) -> bool {
+    use std::io::Read;
+    let mut buf = vec![0u8; 4096];
+    let n = std::fs::File::open(p).and_then(|mut f| f.read(&mut buf)).unwrap_or(0);
+    let head = String::from_utf8_lossy(&buf[..n]);
+    head.contains("<score-partwise") || head.contains("<score-timewise")
 }
 
 pub fn is_encrypted(p: &Path) -> bool {
@@ -672,6 +686,28 @@ mod tests {
         assert_eq!(classify(&p(r"F:\番\廣井菊里的深酒日記\32.5 2025新年賀圖.pdf")), Some("manga"));
         assert_eq!(classify(&p(r"D:\下载\某漫画\第12話.pdf")), Some("manga"));
         assert_eq!(classify(&p(r"D:\下载\Some Manga Vol.3.zip")), Some("manga"));
+        assert_eq!(classify(&p(r"D:\谱子\乐队\歌.gp5")), Some("score"));
+        assert_eq!(classify(&p(r"D:\谱子\歌.GP")), Some("score"));
+        assert_eq!(classify(&p(r"D:\谱子\歌.mxl")), Some("score"));
+        // 不存在 / 不是 MusicXML 的 .xml 不算
+        assert_eq!(classify(&p(r"D:\谱子\config.xml")), None);
+    }
+
+    #[test]
+    fn music_xml_by_content() {
+        let d = std::env::temp_dir().join(format!("mp-xml-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let a = d.join("a.xml");
+        std::fs::write(
+            &a,
+            "<?xml version=\"1.0\"?>\n<!DOCTYPE score-partwise>\n<score-partwise version=\"4.0\"></score-partwise>",
+        )
+        .unwrap();
+        let b = d.join("b.xml");
+        std::fs::write(&b, "<?xml version=\"1.0\"?><config/>").unwrap();
+        assert_eq!(classify(&a), Some("score"));
+        assert_eq!(classify(&b), None);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     fn vc(s: &str) -> VideoClass {

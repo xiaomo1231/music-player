@@ -192,6 +192,7 @@ pub fn index_file(conn: &Connection, path: &Path, kind: &str, dirs: &Dirs) -> Re
             )?;
             set_search(conn, file_id, "manga", &info.title, &info.series)?;
         }
+        "score" => crate::score::index(conn, file_id, path)?,
         _ => {}
     }
     Ok(if existing.is_some() { Outcome::Updated } else { Outcome::Added })

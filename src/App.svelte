@@ -41,6 +41,8 @@
   import VideoPlayer from './overlays/VideoPlayer.svelte';
   import NovelReader from './overlays/NovelReader.svelte';
   import ComicReader from './overlays/ComicReader.svelte';
+  import ScoreReader from './overlays/ScoreReader.svelte';
+  import Scores from './views/Scores.svelte';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { onMount } from 'svelte';
 
@@ -51,6 +53,7 @@
     ['anime', 'anime', '番剧'],
     ['manga', 'list', '漫画'],
     ['novel', 'book', '小说'],
+    ['score', 'score', '乐谱'],
     ['daily', 'heart', '每日推荐', 'AI'],
   ];
   const tools: [View, string, string, string?][] = [
@@ -166,7 +169,7 @@
   ui.setMini = setMini;
 
   function onKey(e: KeyboardEvent) {
-    if (ui.videoId != null || ui.bookId != null || ui.comicId != null) return; // 覆盖层自己处理按键
+    if (ui.videoId != null || ui.bookId != null || ui.comicId != null || ui.scoreId != null) return; // 覆盖层自己处理按键
     if (e.key === 'Escape') {
       if (ui.modal) ui.close();
       else if (ui.immersive) setImmersive(false);
@@ -350,6 +353,7 @@
     {:else if ui.view === 'anime'}<Anime />
     {:else if ui.view === 'manga'}<Manga />
     {:else if ui.view === 'novel'}<Novels />
+    {:else if ui.view === 'score'}<Scores />
     {:else if ui.view === 'daily'}<Daily />
     {:else if ui.view === 'convert'}<Convert />
     {:else if ui.view === 'aisub'}<AiSub />
@@ -374,6 +378,7 @@
 {#if ui.videoId != null}<VideoPlayer />{/if}
 {#if ui.bookId != null}<NovelReader />{/if}
 {#if ui.comicId != null}<ComicReader />{/if}
+{#if ui.scoreId != null}<ScoreReader />{/if}
 
 <ItemMenu />
 {#if updater.show}<UpdateModal />{/if}

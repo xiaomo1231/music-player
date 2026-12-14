@@ -4,7 +4,7 @@ import { invoke, listen, inTauri, type Track, type Playlist, type Stats } from '
 class Library {
   tracks = $state<Track[]>([]);
   playlists = $state<Playlist[]>([]);
-  stats = $state<Stats>({ music: 0, video: 0, anime: 0, manga: 0, novel: 0 });
+  stats = $state<Stats>({ music: 0, video: 0, anime: 0, manga: 0, novel: 0, score: 0 });
   /** 每次媒体库变化 +1，各页面据此重新拉数据 */
   version = $state(0);
   loaded = $state(false);

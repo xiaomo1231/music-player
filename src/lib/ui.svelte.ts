@@ -1,5 +1,5 @@
 // 界面状态：当前页面、弹窗、提示、沉浸 / 迷你模式、OLED 防烧屏
-export type View = 'now' | 'music' | 'video' | 'movie' | 'anime' | 'manga' | 'novel' | 'daily' | 'convert' | 'aisub' | 'get' | 'org' | 'settings';
+export type View = 'now' | 'music' | 'video' | 'movie' | 'anime' | 'manga' | 'novel' | 'score' | 'daily' | 'convert' | 'aisub' | 'get' | 'org' | 'settings';
 export type Modal = null | 'scan' | 'eq' | 'oled' | 'ai' | 'keys' | 'playlist-add' | 'about' | 'mini';
 
 const load = <T>(k: string, d: T): T => {
@@ -30,6 +30,8 @@ class UI {
   videoList = $state<number[]>([]);
   bookId = $state<number | null>(null);
   comicId = $state<number | null>(null);
+  /** 打开的乐谱 */
+  scoreId = $state<number | null>(null);
   seriesId = $state<number | null>(null);
   playlistId = $state<number | null>(null);
   /** 从别处带到转换页的文件 */
@@ -45,11 +47,12 @@ class UI {
   setMini: (v?: boolean) => void | Promise<void> = () => {};
 
   go(v: View) { this.view = v; }
-  /** 按类型打开一个媒体项（视频 / 小说 / 漫画） */
+  /** 按类型打开一个媒体项（视频 / 小说 / 漫画 / 乐谱） */
   openItem(id: number, kind: string, list?: number[]) {
     if (kind === 'video' || kind === 'anime') { this.videoList = list ?? [id]; this.videoId = id; }
     else if (kind === 'novel') this.bookId = id;
     else if (kind === 'manga') this.comicId = id;
+    else if (kind === 'score') this.scoreId = id;
   }
   open(m: Modal, arg: unknown = null) { this.modal = m; this.modalArg = arg; }
   close() { this.modal = null; }

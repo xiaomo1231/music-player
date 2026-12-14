@@ -1242,7 +1242,7 @@ pub fn convert_add(
         let pb = PathBuf::from(path);
         let ok = pb.is_file()
             && match parse::classify(&pb) {
-                Some("novel") | Some("manga") | None => false,
+                Some("novel") | Some("manga") | Some("score") | None => false,
                 Some("music") => p.kind != "video",
                 Some(_) => true,
             };

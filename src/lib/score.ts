@@ -147,3 +147,66 @@ export const fmtDur = (s: number) => {
   s = Math.max(0, Math.round(s));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 };
+
+// ---------- 格式 ----------
+
+/** alphaTab 能直接打开的 */
+export const ALPHATAB_FMT = ['gp3', 'gp4', 'gp5', 'gpx', 'gp', 'musicxml', 'mxl', 'xml', 'capx'];
+/** 要借本机 MuseScore 转成 MusicXML 的 */
+export const MUSESCORE_FMT = ['mscz', 'mscx', 'ptb', 'ove', 'scw', 'bww', 'gtp'];
+export const MIDI_FMT = ['mid', 'midi'];
+export const IMAGE_FMT = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif'];
+
+export type ScoreMode = 'tab' | 'midi' | 'pdf' | 'image';
+export function modeOf(format: string): ScoreMode {
+  if (MIDI_FMT.includes(format)) return 'midi';
+  if (format === 'pdf') return 'pdf';
+  if (IMAGE_FMT.includes(format)) return 'image';
+  return 'tab';
+}
+
+export const FMT_NAME: Record<string, string> = {
+  gp3: 'GP3', gp4: 'GP4', gp5: 'GP5', gpx: 'GP6', gp: 'GP7/8', gtp: 'GP', musicxml: 'MusicXML', mxl: 'MusicXML', xml: 'MusicXML', capx: 'Capella',
+  mid: 'MIDI', midi: 'MIDI', mscz: 'MuseScore', mscx: 'MuseScore', ptb: 'Power Tab', ove: 'Overture', scw: 'Overture', bww: 'Bagpipe', pdf: 'PDF',
+};
+export const fmtName = (f: string) => FMT_NAME[f] ?? (IMAGE_FMT.includes(f) ? '图片' : f.toUpperCase());
+
+/** 多页图片谱：同一文件夹里“歌名1.jpg / 歌名 (2).png / 歌名_p3.jpg”算同一份 */
+export function pageKey(path: string): { key: string; name: string; page: number } {
+  const i = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+  const dir = path.slice(0, i + 1);
+  const file = path.slice(i + 1);
+  const { name, page } = splitPage(file.replace(/\.[^.]+$/, ''));
+  return { key: (dir + name).toLowerCase(), name, page };
+}
+
+/** “海阔天空 (2)” → { name: 海阔天空, page: 2 } */
+export function splitPage(stem: string): { name: string; page: number } {
+  const m = stem.match(/^(.*?)[\s_\-.·（(]*(?:第\s*)?(?:p|page|pg)?\s*(\d{1,3})\s*(?:页|頁|p)?[)）]?$/i);
+  return m && m[1].trim() ? { name: m[1].trim(), page: +m[2] } : { name: stem, page: 0 };
+}
+
+/** 把图片谱按 pageKey 合并；其他谱子各自一份。返回 [代表条目, 所有页] */
+export function groupPages(items: ScoreItem[]): { main: ScoreItem; pages: ScoreItem[] }[] {
+  const out: { main: ScoreItem; pages: ScoreItem[] }[] = [];
+  const m = new Map<string, { main: ScoreItem; pages: ScoreItem[] }>();
+  for (const it of items) {
+    if (modeOf(it.format) !== 'image') {
+      out.push({ main: it, pages: [it] });
+      continue;
+    }
+    const k = pageKey(it.path);
+    let g = m.get(k.key);
+    if (!g) {
+      g = { main: { ...it, title: splitPage(it.title).name }, pages: [] };
+      m.set(k.key, g);
+      out.push(g);
+    }
+    g.pages.push(it);
+  }
+  for (const g of m.values()) {
+    g.pages.sort((a, b) => pageKey(a.path).page - pageKey(b.path).page || a.path.localeCompare(b.path, 'zh-CN', { numeric: true }));
+    g.main = { ...g.pages[0], title: g.main.title, bars: g.pages.length };
+  }
+  return out;
+}

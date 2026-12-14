@@ -1,7 +1,8 @@
 // 用 alphaTab 解析谱子（只读不渲染），取出标题、艺人、声部等写回媒体库。
 // alphaTab 体积较大，按需动态加载，不进主包。
 import { invoke, fileUrl } from './api';
-import { partKind, scoreTags, type PartInfo, type ScoreItem } from './score';
+import { partKind, scoreTags, MUSESCORE_FMT, modeOf, type PartInfo, type ScoreItem } from './score';
+import { parseMidi, midiMeta } from './midi';
 
 type AT = typeof import('@coderline/alphatab');
 let atP: Promise<AT> | null = null;
@@ -68,14 +69,24 @@ export async function parseBytes(bytes: Uint8Array): Promise<Score> {
   return at.importer.ScoreLoader.loadScoreFromBytes(bytes, new at.Settings());
 }
 
+/** MuseScore 等格式先转成 MusicXML；返回 alphaTab 能打开的文件路径。没装 MuseScore 时抛出 NO_MUSESCORE */
+export async function tabPath(it: { path: string; format: string }): Promise<string> {
+  if (!MUSESCORE_FMT.includes(it.format)) return it.path;
+  return invoke<string>('score_musescore_convert', { path: it.path });
+}
+
+export const isNoMuseScore = (e: unknown) => String(e).includes('NO_MUSESCORE');
+
 /** 解析一个还没解析过的谱子并写回；返回更新后的条目 */
 export async function parseAndSave(it: ScoreItem): Promise<ScoreItem> {
   let meta: ParsedMeta;
   try {
-    meta = metaOf(await parseBytes(await readBytes(it.path)));
-  } catch {
-    await invoke('score_save_meta', { id: it.id, meta: { ok: false } }).catch(() => {});
-    return { ...it, parsed: -1 };
+    if (modeOf(it.format) === 'midi') meta = midiMeta(parseMidi(await readBytes(it.path)));
+    else meta = metaOf(await parseBytes(await readBytes(await tabPath(it))));
+  } catch (e) {
+    const need = isNoMuseScore(e);
+    await invoke('score_save_meta', { id: it.id, meta: { ok: false, need_musescore: need } }).catch(() => {});
+    return { ...it, parsed: need ? -2 : -1 };
   }
   await invoke('score_save_meta', { id: it.id, meta });
   return {
@@ -87,6 +98,7 @@ export async function parseAndSave(it: ScoreItem): Promise<ScoreItem> {
     tags: meta.tags,
     tempo: meta.tempo,
     bars: meta.bars,
+    duration: meta.duration,
     parsed: 1,
   };
 }

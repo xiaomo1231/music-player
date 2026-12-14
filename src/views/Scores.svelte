@@ -4,8 +4,13 @@
   import { lib } from '../lib/library.svelte';
   import { ui, toast } from '../lib/ui.svelte';
   import { openMenu } from '../lib/items.svelte';
-  import { bandKey, scoreType, PART_NAME, type PartKind, type ScoreItem } from '../lib/score';
+  import { bandKey, scoreType, groupPages, fmtName, modeOf, fmtDur, PART_NAME, type PartKind, type ScoreItem } from '../lib/score';
   import { parseAndSave } from '../lib/scoreparse';
+  import { metro } from '../lib/metronome.svelte';
+  import MetronomePanel from '../components/score/MetronomePanel.svelte';
+  import ScoreSettings from '../components/score/ScoreSettings.svelte';
+
+  let settings = $state(false);
 
   let items = $state<ScoreItem[]>([]);
   let loaded = $state(false);
@@ -89,6 +94,7 @@
     name: string;
     items: ScoreItem[];
   }
+  const needMs = $derived(items.filter(i => i.parsed === -2).length);
   const groups = $derived.by<Group[]>(() => {
     const m = new Map<string, Group>();
     for (const it of filtered) {
@@ -97,7 +103,8 @@
       if (!g) m.set(key, (g = { key, name: it.artist ? libNames.get(key) ?? it.artist : '', items: [] }));
       g.items.push(it);
     }
-    for (const g of m.values()) g.items.sort((a, b) => a.title.localeCompare(b.title, 'zh-CN'));
+    // 多页图片谱合成一份
+    for (const g of m.values()) g.items = groupPages(g.items).map(x => x.main).sort((a, b) => a.title.localeCompare(b.title, 'zh-CN'));
     // 未知乐队放最后
     return [...m.values()].sort((a, b) => (!a.name ? 1 : !b.name ? -1 : a.name.localeCompare(b.name, 'zh-CN')));
   });
@@ -111,6 +118,11 @@
   );
 
   function open(it: ScoreItem) {
+    if (it.parsed === -2) {
+      toast('这个格式要借 MuseScore 打开：先安装 MuseScore，或在“乐谱设置”里指定它的位置');
+      settings = true;
+      return;
+    }
     if (it.parsed === -1) {
       toast('这个谱子读不出来，可能文件已损坏或格式不支持');
       return;
@@ -125,12 +137,15 @@
     ]);
   }
 
-  const fmtName = (f: string) => ({ gp3: 'GP3', gp4: 'GP4', gp5: 'GP5', gpx: 'GP6', gp: 'GP7/8', musicxml: 'MusicXML', mxl: 'MusicXML', xml: 'MusicXML', capx: 'Capella' })[f] ?? f.toUpperCase();
   const partsLine = (it: ScoreItem) => {
+    const mode = modeOf(it.format);
+    if (mode === 'pdf') return it.bars ? `PDF 谱 · ${it.bars} 页` : 'PDF 谱';
+    if (mode === 'image') return `图片谱 · ${it.bars} 页`;
     if (it.parsed === 0) return '正在读取…';
     if (it.parsed === -1) return '读取失败';
+    if (it.parsed === -2) return '需要 MuseScore 才能打开';
     const kinds = it.tags ? it.tags.split(',').map(k => PART_NAME[k as PartKind] ?? k) : [];
-    return [`${it.tracks.length} 个声部`, kinds.join(' · ')].filter(Boolean).join('：');
+    return [`${it.tracks.length} 个声部`, kinds.join(' · ')].filter(Boolean).join('：') + (it.duration ? ` · ${fmtDur(it.duration)}` : '');
   };
 </script>
 
@@ -144,13 +159,22 @@
       </p>
     </div>
     {#if items.length}<input class="tin" placeholder="搜索歌名、乐队" bind:value={q} style="width:200px" />{/if}
+    <button class="mp-chip" class:on={metro.open || metro.running} onclick={() => (metro.open = !metro.open)}>节拍器{metro.running ? ` · ${metro.bpm}` : ''}</button>
+    <button class="mp-chip" onclick={() => (settings = true)}>乐谱设置</button>
   </header>
+
+  {#if needMs}
+    <div class="sc-warn">
+      有 {needMs} 份谱子（MuseScore、Power Tab、Overture 等格式）要借本机的 MuseScore 才能打开。
+      <button class="mp-chip" onclick={() => (settings = true)}>设置 MuseScore</button>
+    </div>
+  {/if}
 
   {#if !loaded}
     <p class="empty">正在读取…</p>
   {:else if !items.length}
     <p class="empty">
-      {#if inTauri}还没有谱子。把 Guitar Pro（.gp .gp5 .gpx 等）或 MusicXML 文件拖进窗口，或者在“扫描媒体库”里加入放谱子的文件夹。{:else}在桌面程序中查看乐谱。{/if}
+      {#if inTauri}还没有谱子。把 Guitar Pro、MusicXML、MIDI、MuseScore 文件拖进窗口，或者在“扫描媒体库”里加入放谱子的文件夹（文件夹名带“谱”的，里面的 PDF 和图片也会当作谱子）。{:else}在桌面程序中查看乐谱。{/if}
     </p>
   {:else}
     <div class="chips sc-filter">
@@ -177,10 +201,15 @@
   {/if}
 </section>
 
+{#if metro.open && ui.scoreId == null}
+  <div class="sc-metro"><MetronomePanel /></div>
+{/if}
+{#if settings}<ScoreSettings onclose={() => (settings = false)} onchanged={load} />{/if}
+
 {#snippet row(it: ScoreItem)}
   {@const type = scoreType(it.tracks)}
   <div class="sc-row" class:bad={it.parsed === -1} role="button" tabindex="0" onclick={() => open(it)} onkeydown={e => e.key === 'Enter' && open(it)} oncontextmenu={e => menu(e, it)}>
-    <span class="sc-ic"><Icon name="music" /></span>
+    <span class="sc-ic"><Icon name={({ tab: 'score', midi: 'music', pdf: 'book', image: 'image' } as const)[modeOf(it.format)]} /></span>
     <div class="sc-main">
       <div class="sc-t">
         {it.title}
@@ -191,13 +220,31 @@
     </div>
     <div class="sc-meta">
       {#if it.tempo}<span>♩ = {it.tempo}</span>{/if}
-      {#if it.bars}<span>{it.bars} 小节</span>{/if}
+      {#if it.bars && modeOf(it.format) !== 'pdf' && modeOf(it.format) !== 'image'}<span>{it.bars} 小节</span>{/if}
       <span class="sc-fmt">{fmtName(it.format)}</span>
     </div>
   </div>
 {/snippet}
 
 <style>
+  .sc-warn {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    flex-wrap: wrap;
+    padding: 10px 14px;
+    border-radius: 12px;
+    border: 1px solid #ffb02e66;
+    background: #ffb02e14;
+    font-size: 13px;
+    margin-bottom: 12px;
+  }
+  .sc-metro {
+    position: fixed;
+    right: 24px;
+    bottom: 104px;
+    z-index: 60;
+  }
   .sc-filter {
     margin: 0 0 8px;
   }

@@ -13,8 +13,10 @@ pub const VIDEO: &[&str] = &[
 pub const NOVEL: &[&str] = &["txt", "epub"];
 pub const COMIC: &[&str] = &["cbz", "zip", "pdf"];
 pub const IMAGE: &[&str] = &["jpg", "jpeg", "png", "webp", "gif", "bmp", "avif"];
-/// 乐谱：Guitar Pro 3–8、MusicXML（含压缩的 .mxl）、Capella；.xml 要看内容是不是 MusicXML
-pub const SCORE: &[&str] = &["gp3", "gp4", "gp5", "gpx", "gp", "musicxml", "mxl", "capx"];
+/// 乐谱：Guitar Pro 3–8、MusicXML（含压缩的 .mxl）、Capella、MIDI；.xml 要看内容是不是 MusicXML
+pub const SCORE: &[&str] = &["gp3", "gp4", "gp5", "gpx", "gp", "musicxml", "mxl", "capx", "mid", "midi"];
+/// 要借本机 MuseScore 转成 MusicXML 才能打开的谱子：MuseScore、Power Tab、Overture、Bagpipe、老 Guitar Pro
+pub const SCORE_MUSESCORE: &[&str] = &["mscz", "mscx", "ptb", "ove", "scw", "bww", "gtp"];
 pub const SUBS: &[&str] = &["srt", "ass", "ssa", "vtt", "sup", "idx", "sub"];
 
 pub fn ext(p: &Path) -> String {
@@ -42,7 +44,11 @@ pub fn classify(p: &Path) -> Option<&'static str> {
         }
         return Some("novel");
     }
-    if SCORE.contains(&e) || e == "xml" && is_music_xml(p) {
+    if SCORE.contains(&e) || SCORE_MUSESCORE.contains(&e) || e == "xml" && is_music_xml(p) {
+        return Some("score");
+    }
+    // 放在“谱子”类文件夹里（或文件名带“谱”）的 PDF、图片是扫描谱 / 简谱
+    if (e == "pdf" || IMAGE.contains(&e)) && is_score_path(p) {
         return Some("score");
     }
     if COMIC.contains(&e) {
@@ -60,6 +66,36 @@ pub fn classify(p: &Path) -> Option<&'static str> {
         return Some("manga");
     }
     None
+}
+
+/// 路径像放谱子的地方：某级文件夹名带“谱”或叫 score / sheet / tab，或文件名带“谱”；漫画路径除外
+pub fn is_score_path(p: &Path) -> bool {
+    let (dirs, stem) = split_path(p);
+    let low = p.to_string_lossy().to_lowercase();
+    if low.contains("漫画") || low.contains("漫畫") || low.contains("comic") || low.contains("manga") {
+        return false;
+    }
+    const NAMES: &[&str] = &[
+        "score",
+        "scores",
+        "sheet",
+        "sheets",
+        "sheet music",
+        "sheetmusic",
+        "tab",
+        "tabs",
+        "guitar tab",
+        "guitar tabs",
+        "guitar pro",
+        "partitura",
+        "partituras",
+    ];
+    stem.contains('谱')
+        || stem.contains('譜')
+        || dirs.iter().any(|d| {
+            let d = d.trim().to_lowercase();
+            d.contains('谱') || d.contains('譜') || NAMES.contains(&d.as_str())
+        })
 }
 
 /// .xml 只有根节点是 score-partwise / score-timewise 时才算 MusicXML（只读文件开头）
@@ -689,6 +725,14 @@ mod tests {
         assert_eq!(classify(&p(r"D:\谱子\乐队\歌.gp5")), Some("score"));
         assert_eq!(classify(&p(r"D:\谱子\歌.GP")), Some("score"));
         assert_eq!(classify(&p(r"D:\谱子\歌.mxl")), Some("score"));
+        assert_eq!(classify(&p(r"D:\谱子\歌.mid")), Some("score"));
+        assert_eq!(classify(&p(r"D:\Music\歌.mscz")), Some("score"));
+        // 谱子文件夹里的 PDF、图片算谱子，别处的不算；漫画路径里的还是漫画
+        assert_eq!(classify(&p(r"D:\谱子\海阔天空.pdf")), Some("score"));
+        assert_eq!(classify(&p(r"D:\Downloads\海阔天空吉他谱.jpg")), Some("score"));
+        assert_eq!(classify(&p(r"D:\Sheet Music\Canon p1.png")), Some("score"));
+        assert_eq!(classify(&p(r"D:\Pictures\a.jpg")), None);
+        assert_eq!(classify(&p(r"D:\漫画\某漫画\第1话.pdf")), Some("manga"));
         // 不存在 / 不是 MusicXML 的 .xml 不算
         assert_eq!(classify(&p(r"D:\谱子\config.xml")), None);
     }

@@ -6,7 +6,8 @@ use anyhow::Result;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
-use tauri::State;
+use std::path::PathBuf;
+use tauri::{AppHandle, Emitter, Manager, State};
 
 pub fn init(conn: &Connection) -> Result<()> {
     conn.execute_batch(
@@ -94,11 +95,17 @@ pub fn index(conn: &Connection, file_id: i64, path: &Path) -> Result<()> {
     init(conn)?;
     let (title, artist) = guess_from_path(path);
     let fmt = parse::ext(path);
+    // PDF / 图片谱不用解析：页数当“小节数”位置显示
+    let (parsed, pages) = match fmt.as_str() {
+        "pdf" => (1, crate::comic::pdf_page_count(path)),
+        f if parse::IMAGE.contains(&f) => (1, 1),
+        _ => (0, 0),
+    };
     conn.execute(
-        "INSERT INTO scores(file_id,title,artist,format) VALUES(?1,?2,?3,?4)
+        "INSERT INTO scores(file_id,title,artist,format,bars,parsed) VALUES(?1,?2,?3,?4,?5,?6)
          ON CONFLICT(file_id) DO UPDATE SET title=excluded.title,artist=excluded.artist,format=excluded.format,
-           tracks='[]',tags='',tempo=0,bars=0,duration=0,parsed=0",
-        params![file_id, title, artist, fmt],
+           tracks='[]',tags='',tempo=0,bars=excluded.bars,duration=0,parsed=excluded.parsed",
+        params![file_id, title, artist, fmt, pages, parsed],
     )?;
     indexer::set_search(conn, file_id, "score", &title, &artist)?;
     Ok(())
@@ -155,6 +162,8 @@ pub fn list(conn: &Connection) -> Result<Vec<ScoreItem>> {
 pub struct Meta {
     pub ok: bool,
     #[serde(default)]
+    pub need_musescore: bool,
+    #[serde(default)]
     pub title: String,
     #[serde(default)]
     pub artist: String,
@@ -175,7 +184,9 @@ pub struct Meta {
 pub fn save_meta(conn: &Connection, id: i64, m: &Meta) -> Result<()> {
     init(conn)?;
     if !m.ok {
-        conn.execute("UPDATE scores SET parsed=-1 WHERE file_id=?1", [id])?;
+        // -2：要 MuseScore 才能打开、但本机没装（装好后会重新解析）
+        let code = if m.need_musescore { -2 } else { -1 };
+        conn.execute("UPDATE scores SET parsed=?2 WHERE file_id=?1", params![id, code])?;
         return Ok(());
     }
     let tracks = if m.tracks.is_array() { m.tracks.to_string() } else { "[]".into() };
@@ -209,6 +220,175 @@ pub fn score_opened(st: State<'_, AppState>, id: i64) -> Result<(), String> {
     c.execute("UPDATE scores SET last_open=?1 WHERE file_id=?2", params![crate::db::now(), id])
         .map_err(err)?;
     Ok(())
+}
+
+// ---------------------------------------------------------------- MuseScore
+
+/// 本机的 MuseScore：用户在设置里指定的优先，其次常见安装位置和 PATH
+pub fn find_musescore(conn: &Connection) -> Option<PathBuf> {
+    if let Some(p) = crate::library::get_setting(conn, "score_musescore")
+        .ok()
+        .flatten()
+        .and_then(|v| v.as_str().map(PathBuf::from))
+    {
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    let mut cands: Vec<PathBuf> = vec![];
+    for var in ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"] {
+        if let Ok(base) = std::env::var(var) {
+            let base = PathBuf::from(base);
+            for (dir, exe) in [
+                ("MuseScore 4", "MuseScore4.exe"),
+                ("MuseScore 3", "MuseScore3.exe"),
+                ("MuseScore Studio 4", "MuseScore4.exe"),
+            ] {
+                cands.push(base.join(dir).join("bin").join(exe));
+            }
+            cands.push(base.join("Programs").join("MuseScore 4").join("bin").join("MuseScore4.exe"));
+        }
+    }
+    if let Some(path) = std::env::var_os("PATH") {
+        for d in std::env::split_paths(&path) {
+            for exe in ["MuseScore4.exe", "MuseScore3.exe", "mscore", "musescore", "mscore4portable"] {
+                cands.push(d.join(exe));
+            }
+        }
+    }
+    cands.into_iter().find(|p| p.is_file())
+}
+
+/// 转好的 MusicXML 放在缓存里，文件没变（路径 + 大小 + 修改时间）就直接用
+fn cache_name(path: &Path) -> String {
+    let m = std::fs::metadata(path).ok();
+    let size = m.as_ref().map(|m| m.len()).unwrap_or(0);
+    let mtime = m
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let h = blake3::hash(format!("{}|{size}|{mtime}", path.to_string_lossy()).as_bytes());
+    format!("{}.musicxml", &h.to_hex()[..20])
+}
+
+fn convert_with(exe: &Path, src: &Path, cache: &Path) -> Result<PathBuf> {
+    std::fs::create_dir_all(cache)?;
+    let out = cache.join(cache_name(src));
+    if out.is_file() {
+        return Ok(out);
+    }
+    let tmp = out.with_extension("part.musicxml");
+    let mut c = crate::tools::command(exe);
+    c.arg("-o").arg(&tmp).arg(src);
+    crate::tools::run(c).map_err(|e| anyhow::anyhow!("MuseScore 转换失败：{e}"))?;
+    if !tmp.is_file() {
+        anyhow::bail!("MuseScore 没有输出文件");
+    }
+    std::fs::rename(&tmp, &out)?;
+    Ok(out)
+}
+
+#[derive(Serialize)]
+pub struct MuseScoreInfo {
+    pub path: Option<String>,
+}
+
+#[tauri::command]
+pub fn score_musescore_find(st: State<'_, AppState>) -> MuseScoreInfo {
+    MuseScoreInfo {
+        path: find_musescore(&st.db.lock()).map(|p| p.to_string_lossy().to_string()),
+    }
+}
+
+/// 手动指定 MuseScore（空 = 自动查找）；之后之前因为没装而打不开的谱子重新解析
+#[tauri::command]
+pub fn score_musescore_set(st: State<'_, AppState>, path: Option<String>) -> Result<MuseScoreInfo, String> {
+    let c = st.db.lock();
+    let v = path.map(serde_json::Value::String).unwrap_or(serde_json::Value::Null);
+    crate::library::set_setting(&c, "score_musescore", &v).map_err(err)?;
+    init(&c).map_err(err)?;
+    c.execute("UPDATE scores SET parsed=0 WHERE parsed=-2", []).map_err(err)?;
+    Ok(MuseScoreInfo {
+        path: find_musescore(&c).map(|p| p.to_string_lossy().to_string()),
+    })
+}
+
+/// 把 .mscz / .ptb / .ove 等转成 MusicXML，返回转好的文件路径
+#[tauri::command]
+pub async fn score_musescore_convert(st: State<'_, AppState>, path: String) -> Result<String, String> {
+    let exe = find_musescore(&st.db.lock()).ok_or_else(|| "NO_MUSESCORE".to_string())?;
+    let cache = st.dirs.data.join("score-cache");
+    tauri::async_runtime::spawn_blocking(move || convert_with(&exe, Path::new(&path), &cache))
+        .await
+        .map_err(err)?
+        .map(|p| p.to_string_lossy().to_string())
+        .map_err(err)
+}
+
+// ---------------------------------------------------------------- 音色
+
+pub const GENERALUSER_URL: &str = "https://raw.githubusercontent.com/mrbumpy409/GeneralUser-GS/main/GeneralUser-GS.sf2";
+pub const GENERALUSER_FILE: &str = "GeneralUser-GS.sf2";
+
+fn soundfont_dir(app: &AppHandle) -> PathBuf {
+    app.state::<AppState>().dirs.data.join("soundfonts")
+}
+
+/// 已下载的 GeneralUser GS（没有则 None）
+#[tauri::command]
+pub fn score_soundfont_local(app: AppHandle) -> Option<String> {
+    let p = soundfont_dir(&app).join(GENERALUSER_FILE);
+    p.is_file().then(|| p.to_string_lossy().to_string())
+}
+
+#[derive(Serialize, Clone)]
+struct DlProgress {
+    got: u64,
+    total: u64,
+}
+
+/// 下载 GeneralUser GS（约 30 MB，作者允许免费使用和分发），进度用 score://soundfont 推给前端
+#[tauri::command]
+pub async fn score_soundfont_download(app: AppHandle) -> Result<String, String> {
+    use futures_util::StreamExt;
+    use tokio::io::AsyncWriteExt;
+    let dir = soundfont_dir(&app);
+    tokio::fs::create_dir_all(&dir).await.map_err(err)?;
+    let out = dir.join(GENERALUSER_FILE);
+    let part = dir.join(format!("{GENERALUSER_FILE}.part"));
+    let client = reqwest::Client::builder()
+        .user_agent(concat!("xiaomo1231/music-player/", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(std::time::Duration::from_secs(20))
+        .build()
+        .map_err(err)?;
+    let resp = client.get(GENERALUSER_URL).send().await.map_err(|e| format!("连接失败：{e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("下载失败：HTTP {}", resp.status()));
+    }
+    let total = resp.content_length().unwrap_or(0);
+    let mut file = tokio::fs::File::create(&part).await.map_err(err)?;
+    let mut got = 0u64;
+    let mut last = std::time::Instant::now();
+    let mut stream = resp.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|e| format!("下载中断：{e}"))?;
+        file.write_all(&chunk).await.map_err(err)?;
+        got += chunk.len() as u64;
+        if last.elapsed().as_millis() > 300 {
+            last = std::time::Instant::now();
+            let _ = app.emit("score://soundfont", DlProgress { got, total });
+        }
+    }
+    file.flush().await.map_err(err)?;
+    drop(file);
+    if got < 1024 * 1024 || (total > 0 && got != total) {
+        let _ = tokio::fs::remove_file(&part).await;
+        return Err("下载不完整，请重试".into());
+    }
+    tokio::fs::rename(&part, &out).await.map_err(err)?;
+    let _ = app.emit("score://soundfont", DlProgress { got, total: got });
+    Ok(out.to_string_lossy().to_string())
 }
 
 #[cfg(test)]
@@ -263,5 +443,32 @@ mod tests {
         assert_eq!(list(&conn).unwrap()[0].parsed, 0);
         save_meta(&conn, id, &Meta::default()).unwrap();
         assert_eq!(list(&conn).unwrap()[0].parsed, -1);
+        let m = Meta {
+            need_musescore: true,
+            ..Default::default()
+        };
+        save_meta(&conn, id, &m).unwrap();
+        assert_eq!(list(&conn).unwrap()[0].parsed, -2);
+    }
+
+    #[test]
+    fn pdf_and_images_need_no_parsing() {
+        let conn = crate::db::open_memory().unwrap();
+        conn.execute(
+            "INSERT INTO files(path,kind,size,mtime,added_at) VALUES('D:/谱子/海阔天空1.jpg','score',1,1,1)",
+            [],
+        )
+        .unwrap();
+        let id = conn.last_insert_rowid();
+        index(&conn, id, Path::new("D:/谱子/海阔天空1.jpg")).unwrap();
+        let l = list(&conn).unwrap();
+        assert_eq!((l[0].parsed, l[0].bars, l[0].format.as_str()), (1, 1, "jpg"));
+    }
+
+    #[test]
+    fn cache_name_is_stable() {
+        let p = Path::new("D:/谱子/不存在.mscz");
+        assert_eq!(cache_name(p), cache_name(p));
+        assert!(cache_name(p).ends_with(".musicxml"));
     }
 }

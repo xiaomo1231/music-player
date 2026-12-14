@@ -70,7 +70,7 @@ export class Selection {
   }
   /** 全局按键：Ctrl+A 全选、Esc 取消。在 <svelte:window onkeydown> 里调用 */
   keys(e: KeyboardEvent, order: () => number[]) {
-    if (ui.modal || items.dialog || ui.videoId != null || ui.bookId != null || ui.comicId != null || typing(e)) return;
+    if (ui.modal || items.dialog || ui.videoId != null || ui.bookId != null || ui.comicId != null || ui.scoreId != null || typing(e)) return;
     const k = e.key.toLowerCase();
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && k === 'a') {
       e.preventDefault();

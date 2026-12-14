@@ -837,6 +837,10 @@ fn scan_core(roots: &[PathBuf], types: &str, target: &Path, st: &OrgSettings, co
     let mut pend: Vec<Pending> = vec![];
     for f in &files {
         let Some(kind) = parse::classify(f) else { continue };
+        // 乐谱不参与整理
+        if kind == "score" {
+            continue;
+        }
         if !type_ok(types, &parse::ext(f)) {
             continue;
         }

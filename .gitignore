@@ -12,3 +12,7 @@ release-out/
 src-tauri/bin/*
 !src-tauri/bin/.gitkeep
 __pycache__/
+
+# alphaTab 构建时复制的字体和音色
+public/font/
+public/soundfont/

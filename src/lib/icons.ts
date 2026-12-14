@@ -31,6 +31,7 @@ export const P: Record<string, string> = {
 
 // 原型之外补充的图标
 Object.assign(P, {
+  score: '<path d="M3 6h18M3 10h18M3 14h18M3 18h18" opacity=".45"/><path d="M14 17V5.5l5-1.5"/><ellipse cx="11.5" cy="17" rx="2.5" ry="2" fill="currentColor"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   trash: '<path d="M5 7h14M10 7V4.5h4V7M7 7l1 13h8l1-13"/>',
   edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/>',

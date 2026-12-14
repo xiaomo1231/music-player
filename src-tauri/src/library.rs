@@ -652,6 +652,7 @@ pub struct Stats {
     pub anime: i64,
     pub manga: i64,
     pub novel: i64,
+    pub score: i64,
 }
 
 pub fn stats(conn: &Connection) -> Result<Stats> {
@@ -665,6 +666,7 @@ pub fn stats(conn: &Connection) -> Result<Stats> {
         anime: c("anime"),
         manga: c("manga"),
         novel: c("novel"),
+        score: c("score"),
     })
 }
 

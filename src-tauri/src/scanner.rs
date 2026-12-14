@@ -38,7 +38,7 @@ pub fn skip_dir(name: &str) -> bool {
 pub struct Progress {
     pub phase: String, // enum / read / done / canceled
     pub path: String,
-    pub found: [u64; 5], // music video anime manga novel
+    pub found: [u64; 6], // music video anime manga novel score
     pub total: u64,
     pub done: u64,
     pub added: u64,
@@ -53,6 +53,7 @@ fn kind_idx(k: &str) -> usize {
         "video" => 1,
         "anime" => 2,
         "manga" => 3,
+        "score" => 5,
         _ => 4,
     }
 }

@@ -14,7 +14,7 @@
   let running = $state(false);
   let pr = $state<ScanProgress | null>(null);
   let watch = $state(true);
-  const KIND: Record<string, string> = { music: '音乐', video: '视频', anime: '番剧', manga: '漫画', novel: '小说' };
+  const KIND: Record<string, string> = { music: '音乐', video: '视频', anime: '番剧', manga: '漫画', novel: '小说', score: '乐谱' };
 
   onMount(() => {
     if (!inTauri) return;
@@ -112,7 +112,7 @@
         <div class="mp-counts">
           {#each ['music', 'video', 'anime', 'manga', 'novel'].slice(0, 4) as k, i}<div><b>{pr?.found[i] ?? 0}</b>{KIND[k]}</div>{/each}
         </div>
-        <div style="font-size:12px;color:var(--mp-sub);margin-top:6px">小说 {pr?.found[4] ?? 0} · 已处理 {pr?.done ?? 0} / {pr?.total ?? 0}</div>
+        <div style="font-size:12px;color:var(--mp-sub);margin-top:6px">小说 {pr?.found[4] ?? 0}{pr?.found[5] ? ` · 乐谱 ${pr.found[5]}` : ''} · 已处理 {pr?.done ?? 0} / {pr?.total ?? 0}</div>
       </div>
     </div>
     <div class="mp-feed">
